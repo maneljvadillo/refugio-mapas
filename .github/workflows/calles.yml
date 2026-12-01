@@ -1,0 +1,80 @@
+name: Generar índices de calles
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Versión donde están los mapas y donde se publican los índices"
+        default: "mapas-2026-12-01"
+      only:
+        description: "Solo estos mapas (id separados por comas, p. ej. mapa-liechtenstein). Vacío = todos"
+        default: ""
+
+permissions:
+  contents: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  TAG: ${{ inputs.tag }}
+  REPO: ${{ github.repository }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      has_batches: ${{ steps.plan.outputs.has_batches }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bajar el catálogo actual
+        run: gh release download "$TAG" -R "$REPO" -p catalogo-mapas.json
+      - name: Planificar
+        id: plan
+        run: python3 scripts/calles.py plan catalogo-mapas.json plan-calles.json "${{ inputs.only }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plan-calles
+          path: plan-calles.json
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.has_batches == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: plan-calles
+      - name: Extraer y subir las calles
+        run: python3 scripts/calles.py build plan-calles.json ${{ matrix.batch }} "$TAG" "$REPO"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: manifest-calles-${{ matrix.batch }}
+          path: manifest-calles-${{ matrix.batch }}.json
+
+  catalog:
+    needs: [plan, build]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.has_batches == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: manifest-calles-*
+          path: manifests
+      - name: Catálogo con buscador
+        run: |
+          gh release download "$TAG" -R "$REPO" -p catalogo-mapas.json
+          python3 scripts/calles.py merge catalogo-mapas.json manifests catalogo-mapas-nuevo.json
+          mv catalogo-mapas-nuevo.json catalogo-mapas.json
+          gh release upload "$TAG" catalogo-mapas.json -R "$REPO" --clobber
+      - uses: actions/upload-artifact@v4
+        with:
+          name: catalogo
+          path: catalogo-mapas.json
