@@ -7,8 +7,8 @@ import subprocess
 import tempfile
 
 PMTILES = os.environ.get("PMTILES", "pmtiles")
-UNITS = {"B": 1, "KB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12}
-SIZE_RE = re.compile(r"archive size of ([0-9.]+) ([KMGT]?B)")
+UNITS = {"B": 1, "kB": 1e3, "KB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12}
+SIZE_RE = re.compile(r"archive size of ([0-9.]+) ([kKMGT]?B)")
 
 
 def load(path):
