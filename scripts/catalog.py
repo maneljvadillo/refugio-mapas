@@ -49,6 +49,13 @@ def main():
                         "maxZoom": p["zoom"], "keywords": p["keywords"]})
     if not os.environ.get("ONLY"):
         entries.append(ANDORRA)
+    seen, unicos = set(), []
+    for e in entries:  # dos territorios con el mismo nombre en español comparten archivo: se queda uno
+        if e["id"] in seen:
+            continue
+        seen.add(e["id"])
+        unicos.append(e)
+    entries = unicos
     entries.sort(key=lambda e: (e["continent"], e["country"], e["title"]))
     out = {"version": 1, "build": plan["build_url"].rsplit("/", 1)[-1].replace(".pmtiles", ""),
            "generated": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),

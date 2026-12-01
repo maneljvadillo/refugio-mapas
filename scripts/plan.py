@@ -80,6 +80,7 @@ def main():
         existing[n] = (int(s), d.replace("sha256:", ""))
 
     packs = []
+    used_names = set()
 
     def new_pack(pid, file, title, f, region, zoom, est, keywords):
         p = f["properties"]
@@ -119,6 +120,9 @@ def main():
         ov = OVERRIDE.get(a3, {})
         zoom = ov.get("zoom", MAXZOOM)
         base = LEGACY.get(a3, slug(es) or a3.lower())
+        if base in used_names:  # dos países con el mismo nombre en español: se distingue por el código ISO
+            base = f"{base}-{(p.get('ISO_A2') or a3).lower()}"
+        used_names.add(base)
         region = {"a3": a3, **({"bbox": ov["bbox"]} if "bbox" in ov else {})}
         if sizes[a3] <= LIMIT:
             new_pack("mapa-" + base, base, f"Mapa de {es}", f, region, zoom, sizes[a3], names)
