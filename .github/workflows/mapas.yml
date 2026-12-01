@@ -1,0 +1,99 @@
+name: Generar mapas
+
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        description: "Compilación de Protomaps (AAAAMMDD)"
+        default: "20261201"
+      tag:
+        description: "Versión donde se publican los archivos"
+        default: "mapas-2026-12-01"
+      only:
+        description: "Solo estos países (códigos ADM0_A3 separados por comas). Vacío = todos"
+        default: ""
+      maxzoom:
+        description: "Zoom máximo"
+        default: "14"
+
+permissions:
+  contents: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  BUILD_URL: https://build.protomaps.com/${{ inputs.build }}.pmtiles
+  TAG: ${{ inputs.tag }}
+  REPO: ${{ github.repository }}
+  ONLY: ${{ inputs.only }}
+  MAXZOOM: ${{ inputs.maxzoom }}
+  DATA: data
+  NE: https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      has_batches: ${{ steps.plan.outputs.has_batches }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Herramientas
+        run: bash scripts/setup.sh
+      - name: Comprobar que existe la compilación de Protomaps
+        run: curl -fsSI "$BUILD_URL" > /dev/null
+      - name: Crear la versión si no existe
+        run: gh release view "$TAG" -R "$REPO" > /dev/null 2>&1 || gh release create "$TAG" -R "$REPO" --title "Mapas $TAG" --notes "Mapas por país (Protomaps ${{ inputs.build }}, datos © colaboradores de OpenStreetMap, ODbL)." --latest=false
+      - name: Planificar
+        id: plan
+        run: python3 scripts/plan.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plan
+          path: plan.json
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.has_batches == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Herramientas
+        run: bash scripts/setup.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: plan
+      - name: Construir y subir
+        run: python3 scripts/build.py plan.json ${{ matrix.batch }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: manifest-${{ matrix.batch }}
+          path: manifest-${{ matrix.batch }}.json
+
+  catalog:
+    needs: [plan, build]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: plan
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: manifest-*
+          path: manifests
+      - name: Catálogo
+        run: |
+          python3 scripts/catalog.py plan.json manifests catalogo-mapas.json
+          gh release upload "$TAG" catalogo-mapas.json -R "$REPO" --clobber
+      - uses: actions/upload-artifact@v4
+        with:
+          name: catalogo
+          path: catalogo-mapas.json
